@@ -1,0 +1,180 @@
+import React, { useState } from 'react';
+import { Download, Printer } from 'lucide-react';
+import toast from 'react-hot-toast';
+import PanelVisualizer from '../components/PanelVisualizer';
+import CutsList from '../components/CutsList';
+
+function ResultsViewer({ results, project }) {
+    const [selectedSolution, setSelectedSolution] = useState(0);
+    const [selectedPanelLayout, setSelectedPanelLayout] = useState(0);
+
+    if (!results || results.length === 0) {
+        return (
+            <div className="text-center py-12">
+                <p className="text-gray-600">Aucun résultat à afficher</p>
+            </div>
+        );
+    }
+
+    const result = results[selectedSolution];
+
+    const handleExportPDF = () => {
+        toast.info('Export PDF en développement');
+    };
+
+    const handlePrint = () => {
+        window.print();
+    };
+
+    return (
+        <div className="results-viewer">
+            <div className="mb-6 flex items-center justify-between">
+                <h1 className="text-3xl font-bold text-gray-800">Résultats d'optimisation</h1>
+                <div className="flex gap-2">
+                    <button
+                        onClick={handlePrint}
+                        className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"
+                    >
+                        <Printer size={20} />
+                        Imprimer
+                    </button>
+                    <button
+                        onClick={handleExportPDF}
+                        className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
+                    >
+                        <Download size={20} />
+                        Export PDF
+                    </button>
+                </div>
+            </div>
+
+            {/* Solutions Tabs */}
+            {results.length > 1 && (
+                <div className="bg-white rounded-lg shadow-md p-4 mb-6">
+                    <h3 className="font-bold text-gray-800 mb-3">Solutions</h3>
+                    <div className="flex gap-2 flex-wrap">
+                        {results.map((_, idx) => (
+                            <button
+                                key={idx}
+                                onClick={() => {
+                                    setSelectedSolution(idx);
+                                    setSelectedPanelLayout(0);
+                                }}
+                                className={`px-4 py-2 rounded-lg transition ${selectedSolution === idx
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-gray-200 text-gray-800 hover:bg-gray-300'
+                                    }`}
+                            >
+                                Solution {idx + 1}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* Key Metrics */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                <div className="bg-white rounded-lg shadow-md p-4">
+                    <p className="text-gray-600 text-sm">Panneaux nécessaires</p>
+                    <p className="text-3xl font-bold text-gray-800">{result.panels_needed}</p>
+                </div>
+                <div className="bg-white rounded-lg shadow-md p-4">
+                    <p className="text-gray-600 text-sm">Chutes (% en moyenne)</p>
+                    <p className="text-3xl font-bold text-orange-600">
+                        {result.total_waste_percent.toFixed(1)}%
+                    </p>
+                </div>
+                <div className="bg-white rounded-lg shadow-md p-4">
+                    <p className="text-gray-600 text-sm">Total coupes</p>
+                    <p className="text-3xl font-bold text-gray-800">{result.total_cuts_count}</p>
+                </div>
+                <div className="bg-white rounded-lg shadow-md p-4">
+                    <p className="text-gray-600 text-sm">Temps estimé</p>
+                    <p className="text-3xl font-bold text-gray-800">
+                        {result.estimated_time_minutes.toFixed(0)} min
+                    </p>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {/* Visualizer */}
+                <div className="lg:col-span-2">
+                    <div className="bg-white rounded-lg shadow-md p-4">
+                        <h2 className="text-xl font-bold text-gray-800 mb-4">
+                            Plan de coupe - Panneau {selectedPanelLayout + 1} / {result.layouts.length}
+                        </h2>
+
+                        {result.layouts.length > 0 && (
+                            <>
+                                <PanelVisualizer layout={result.layouts[selectedPanelLayout]} />
+
+                                {result.layouts.length > 1 && (
+                                    <div className="mt-4 flex gap-2 flex-wrap">
+                                        {result.layouts.map((_, idx) => (
+                                            <button
+                                                key={idx}
+                                                onClick={() => setSelectedPanelLayout(idx)}
+                                                className={`px-3 py-2 rounded text-sm transition ${selectedPanelLayout === idx
+                                                        ? 'bg-blue-600 text-white'
+                                                        : 'bg-gray-200 text-gray-800 hover:bg-gray-300'
+                                                    }`}
+                                            >
+                                                Panneau {idx + 1}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </div>
+                </div>
+
+                {/* Stats */}
+                <div className="space-y-4">
+                    <div className="bg-white rounded-lg shadow-md p-4">
+                        <h3 className="font-bold text-gray-800 mb-3">Statistiques détaillées</h3>
+                        <div className="space-y-2 text-sm">
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Utilisation panneau:</span>
+                                <span className="font-semibold">
+                                    {(100 - result.total_waste_percent).toFixed(1)}%
+                                </span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Chutes totales:</span>
+                                <span className="font-semibold">
+                                    {(result.total_waste_mm2 / 1000000).toFixed(2)} m²
+                                </span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Coût total:</span>
+                                <span className="font-semibold">{result.total_cost.toFixed(2)} €</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Stratégie:</span>
+                                <span className="font-semibold uppercase text-xs">
+                                    {result.strategy_used}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-blue-50 rounded-lg shadow-md p-4 border-l-4 border-blue-600">
+                        <p className="text-sm text-gray-700">
+                            <strong>💡 Conseil :</strong> Vérifiez que toutes les découpes tiennent
+                            bien sur le plan de coupe et respectez les traits de scie.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            {/* Cuts Detail */}
+            <div className="mt-6 bg-white rounded-lg shadow-md p-4">
+                <h2 className="text-xl font-bold text-gray-800 mb-4">Détail des découpes</h2>
+                <CutsList layout={result.layouts[selectedPanelLayout]} />
+            </div>
+        </div>
+    );
+}
+
+export default ResultsViewer;

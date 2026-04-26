@@ -6,8 +6,7 @@ function CutForm({ cut, onUpdate }) {
             ...cut,
             [field]:
                 field === 'quantity' ? parseInt(value) :
-                    field === 'allow_rotation' ? value === 'true' :
-                        parseFloat(value) || value,
+                    parseFloat(value) || value,
         });
     };
 
@@ -76,7 +75,7 @@ function CutForm({ cut, onUpdate }) {
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                         Fil du bois
@@ -104,19 +103,6 @@ function CutForm({ cut, onUpdate }) {
                         <option value="single">Un chant</option>
                         <option value="double">Deux chants</option>
                         <option value="full">Quatre chants</option>
-                    </select>
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Rotation autorisée
-                    </label>
-                    <select
-                        value={cut.allow_rotation ? 'true' : 'false'}
-                        onChange={(e) => handleChange('allow_rotation', e.target.value)}
-                        className="input-field"
-                    >
-                        <option value="true">Oui</option>
-                        <option value="false">Non</option>
                     </select>
                 </div>
             </div>

@@ -7,6 +7,7 @@ import ProjectEditor from './pages/ProjectEditor';
 import ProjectsList from './pages/ProjectsList';
 import ResultsViewer from './pages/ResultsViewer';
 import { Toaster } from 'react-hot-toast';
+import toast from 'react-hot-toast';
 
 function App() {
     const [currentPage, setCurrentPage] = useState('dashboard');
@@ -37,13 +38,40 @@ function App() {
         setCurrentPage('editor');
     };
 
-    const handleOpenProject = (project) => {
-        setCurrentProject(project);
-        setCurrentPage('editor');
+    const handleOpenProject = async (project) => {
+        try {
+            const response = await fetch(
+                `${process.env.REACT_APP_API_URL}/api/projects/${project.id}`
+            );
+            if (!response.ok) {
+                throw new Error('Projet introuvable');
+            }
+
+            const fullProject = await response.json();
+            setCurrentProject(fullProject);
+            setOptimizationResults(fullProject.optimization_result ? [fullProject.optimization_result] : null);
+            setCurrentPage('editor');
+        } catch (error) {
+            console.error('Erreur ouverture projet:', error);
+            toast.error('Erreur lors de l’ouverture du projet');
+        }
     };
 
-    const handleOptimize = (results) => {
+    const handleOptimize = async (results, request, savedProject = null) => {
         setOptimizationResults(results);
+        setCurrentProject((previousProject) => (
+            savedProject || {
+                ...(previousProject || {}),
+                project_name: request.project_name,
+                description: previousProject?.description || '',
+                optimization_request: request,
+                optimization_result: results[0] || null,
+                created_at: previousProject?.created_at || new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                tags: previousProject?.tags || [],
+            }
+        ));
+        await loadProjects();
         setCurrentPage('results');
     };
 
@@ -59,8 +87,9 @@ function App() {
                     <ProjectEditor
                         project={currentProject}
                         onOptimize={handleOptimize}
-                        onSave={() => {
-                            loadProjects();
+                        onSave={async (savedProject) => {
+                            await loadProjects();
+                            setCurrentProject(savedProject);
                             setCurrentPage('dashboard');
                         }}
                     />
@@ -69,7 +98,7 @@ function App() {
                 return (
                     <ResultsViewer
                         results={optimizationResults}
-                        project={currentProject}
+                        onBackToEditor={() => setCurrentPage('editor')}
                     />
                 );
             case 'projects':

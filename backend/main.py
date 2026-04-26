@@ -4,10 +4,7 @@ from fastapi.responses import JSONResponse
 import json
 import os
 from pathlib import Path
-from models import (
-    OptimizationRequest, OptimizationResult, ProjectSave,
-    Panel, Cut
-)
+from models import OptimizationRequest, OptimizationResult, ProjectSave, Panel, Cut
 from optimizer import CutterOptimizer
 from datetime import datetime
 import uuid
@@ -32,6 +29,37 @@ app.add_middleware(
 # Dossier stockage
 STORAGE_DIR = Path("/app/data/projects")
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _model_to_dict(model):
+    """Compat Pydantic v1/v2."""
+    if hasattr(model, "model_dump"):
+        return model.model_dump(mode="json")
+    return model.dict()
+
+
+def _project_to_json(project: ProjectSave, project_id: str, created_at: str | None = None):
+    return {
+        "id": project_id,
+        "project_name": project.project_name,
+        "description": project.description,
+        "optimization_request": _model_to_dict(project.optimization_request),
+        "optimization_result": (
+            _model_to_dict(project.optimization_result)
+            if project.optimization_result
+            else None
+        ),
+        "created_at": created_at or project.created_at,
+        "updated_at": datetime.now().isoformat(),
+        "tags": project.tags,
+    }
+
+
+def _write_project(project_data: dict):
+    file_path = STORAGE_DIR / f"{project_data['id']}.json"
+    with open(file_path, "w") as f:
+        json.dump(project_data, f, indent=2, ensure_ascii=False)
+    return file_path
 
 # ==================== ROUTES ====================
 
@@ -130,27 +158,43 @@ async def save_project(project: ProjectSave):
     """Sauvegarder un projet"""
     try:
         project_id = str(uuid.uuid4())[:8]
-        
-        project_data = {
-            "id": project_id,
-            "project_name": project.project_name,
-            "description": project.description,
-            "optimization_request": project.optimization_request.dict(),
-            "optimization_result": project.optimization_result.dict() if project.optimization_result else None,
-            "created_at": project.created_at,
-            "updated_at": datetime.now().isoformat(),
-            "tags": project.tags,
-        }
-        
-        file_path = STORAGE_DIR / f"{project_id}.json"
-        with open(file_path, "w") as f:
-            json.dump(project_data, f, indent=2, ensure_ascii=False)
+        project_data = _project_to_json(project, project_id)
+        file_path = _write_project(project_data)
         
         return {
             "id": project_id,
             "message": "Projet sauvegardé",
             "path": str(file_path)
         }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/api/projects/{project_id}")
+async def update_project(project_id: str, project: ProjectSave):
+    """Mettre à jour un projet existant"""
+    try:
+        file_path = STORAGE_DIR / f"{project_id}.json"
+        if not file_path.exists():
+            raise HTTPException(status_code=404, detail="Projet non trouvé")
+
+        with open(file_path) as f:
+            existing = json.load(f)
+
+        project_data = _project_to_json(
+            project,
+            project_id,
+            created_at=existing.get("created_at") or project.created_at,
+        )
+        file_path = _write_project(project_data)
+
+        return {
+            "id": project_id,
+            "message": "Projet mis à jour",
+            "path": str(file_path)
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

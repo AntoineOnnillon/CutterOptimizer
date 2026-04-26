@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2, Edit, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import axios from 'axios';
@@ -6,6 +6,10 @@ import axios from 'axios';
 function ProjectsList({ projects, onSelectProject }) {
     const [localProjects, setLocalProjects] = useState(projects);
     const [isDeleting, setIsDeleting] = useState(null);
+
+    useEffect(() => {
+        setLocalProjects(projects);
+    }, [projects]);
 
     const handleDelete = async (projectId) => {
         if (!window.confirm('Êtes-vous sûr de vouloir supprimer ce projet ?')) {

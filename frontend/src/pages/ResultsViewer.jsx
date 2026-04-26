@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { Download, Printer } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { ArrowLeft, Download } from 'lucide-react';
 import PanelVisualizer from '../components/PanelVisualizer';
 import CutsList from '../components/CutsList';
 
-function ResultsViewer({ results, project }) {
+function ResultsViewer({ results, onBackToEditor }) {
     const [selectedSolution, setSelectedSolution] = useState(0);
     const [selectedPanelLayout, setSelectedPanelLayout] = useState(0);
 
@@ -17,13 +16,31 @@ function ResultsViewer({ results, project }) {
     }
 
     const result = results[selectedSolution];
+    const currentLayout = result.layouts[selectedPanelLayout];
+    const getStepsForPanel = (steps, panelIndex) => (
+        (steps || []).filter(
+            (step) => step.panel_index === panelIndex + 1
+        )
+    );
+    const cutPlan = getStepsForPanel(result.cut_plan, selectedPanelLayout);
+    const cutSequence = getStepsForPanel(result.cut_sequence, selectedPanelLayout);
 
-    const handleExportPDF = () => {
-        toast.info('Export PDF en développement');
+    const runPrint = () => {
+        const originalTitle = document.title;
+        const projectName = result.project_name || 'plan-de-coupe';
+        const safeProjectName = projectName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/(^-|-$)/g, '');
+        document.title = `${safeProjectName || 'plan-de-coupe'}-solution-${selectedSolution + 1}`;
+        window.print();
+        window.setTimeout(() => {
+            document.title = originalTitle;
+        }, 500);
     };
 
-    const handlePrint = () => {
-        window.print();
+    const handleExportPrint = () => {
+        runPrint();
     };
 
     return (
@@ -31,19 +48,21 @@ function ResultsViewer({ results, project }) {
             <div className="mb-6 flex items-center justify-between">
                 <h1 className="text-3xl font-bold text-gray-800">Résultats d'optimisation</h1>
                 <div className="flex gap-2">
+                    {onBackToEditor && (
+                        <button
+                            onClick={onBackToEditor}
+                            className="px-4 py-2 bg-gray-700 text-white rounded-lg hover:bg-gray-800 flex items-center gap-2"
+                        >
+                            <ArrowLeft size={20} />
+                            Paramètres
+                        </button>
+                    )}
                     <button
-                        onClick={handlePrint}
-                        className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"
-                    >
-                        <Printer size={20} />
-                        Imprimer
-                    </button>
-                    <button
-                        onClick={handleExportPDF}
+                        onClick={handleExportPrint}
                         className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2"
                     >
                         <Download size={20} />
-                        Export PDF
+                        Exporter / imprimer
                     </button>
                 </div>
             </div>
@@ -85,7 +104,7 @@ function ResultsViewer({ results, project }) {
                     </p>
                 </div>
                 <div className="bg-white rounded-lg shadow-md p-4">
-                    <p className="text-gray-600 text-sm">Total coupes</p>
+                    <p className="text-gray-600 text-sm">Coupes estimées</p>
                     <p className="text-3xl font-bold text-gray-800">{result.total_cuts_count}</p>
                 </div>
                 <div className="bg-white rounded-lg shadow-md p-4">
@@ -106,7 +125,7 @@ function ResultsViewer({ results, project }) {
 
                         {result.layouts.length > 0 && (
                             <>
-                                <PanelVisualizer layout={result.layouts[selectedPanelLayout]} />
+                                <PanelVisualizer layout={currentLayout} />
 
                                 {result.layouts.length > 1 && (
                                     <div className="mt-4 flex gap-2 flex-wrap">
@@ -171,8 +190,111 @@ function ResultsViewer({ results, project }) {
             {/* Cuts Detail */}
             <div className="mt-6 bg-white rounded-lg shadow-md p-4">
                 <h2 className="text-xl font-bold text-gray-800 mb-4">Détail des découpes</h2>
-                <CutsList layout={result.layouts[selectedPanelLayout]} />
+                <CutsList layout={currentLayout} />
             </div>
+
+            {cutPlan.length > 0 && (
+                <div className="mt-6 bg-white rounded-lg shadow-md p-4">
+                    <h2 className="text-xl font-bold text-gray-800 mb-4">Plan de coupe</h2>
+                    <ol className="space-y-2 text-sm text-gray-700">
+                        {cutPlan.map((step) => (
+                            <li key={`plan-${step.step_number}`} className="flex gap-3">
+                                <span className="font-semibold text-gray-900">
+                                    {step.step_number}.
+                                </span>
+                                <span>{step.description}</span>
+                            </li>
+                        ))}
+                    </ol>
+                </div>
+            )}
+
+            {cutSequence.length > 0 && (
+                <div className="mt-6 bg-white rounded-lg shadow-md p-4">
+                    <h2 className="text-xl font-bold text-gray-800 mb-4">Séquence de coupe</h2>
+                    <ol className="space-y-2 text-sm text-gray-700">
+                        {cutSequence.map((step) => (
+                            <li key={`sequence-${step.step_number}`} className="flex gap-3">
+                                <span className="font-semibold text-gray-900">
+                                    {step.step_number}.
+                                </span>
+                                <span>{step.description}</span>
+                            </li>
+                        ))}
+                    </ol>
+                </div>
+            )}
+
+            <section className="print-only">
+                <header className="print-header">
+                    <h1>Plan de coupe</h1>
+                    <p>{result.project_name || 'Projet sans nom'} - Solution {selectedSolution + 1}</p>
+                </header>
+
+                <div className="print-summary">
+                    <div>
+                        <strong>Panneaux nécessaires</strong>
+                        <span>{result.panels_needed}</span>
+                    </div>
+                    <div>
+                        <strong>Utilisation</strong>
+                        <span>{(100 - result.total_waste_percent).toFixed(1)}%</span>
+                    </div>
+                    <div>
+                        <strong>Chutes</strong>
+                        <span>{(result.total_waste_mm2 / 1000000).toFixed(2)} m²</span>
+                    </div>
+                    <div>
+                        <strong>Coupes estimées</strong>
+                        <span>{result.total_cuts_count}</span>
+                    </div>
+                </div>
+
+                {result.layouts.map((layout, panelIndex) => {
+                    const panelPlan = getStepsForPanel(result.cut_plan, panelIndex);
+                    const panelSequence = getStepsForPanel(result.cut_sequence, panelIndex);
+
+                    return (
+                        <article key={`print-panel-${panelIndex}`} className="print-page">
+                            <h2>
+                                Panneau {panelIndex + 1} / {result.layouts.length}
+                            </h2>
+                            <PanelVisualizer layout={layout} printMode />
+
+                            <div className="print-section">
+                                <h3>Détail des découpes</h3>
+                                <CutsList layout={layout} />
+                            </div>
+
+                            {panelPlan.length > 0 && (
+                                <div className="print-section">
+                                    <h3>Plan de coupe</h3>
+                                    <ol>
+                                        {panelPlan.map((step) => (
+                                            <li key={`print-plan-${panelIndex}-${step.step_number}`}>
+                                                {step.step_number}. {step.description}
+                                            </li>
+                                        ))}
+                                    </ol>
+                                </div>
+                            )}
+
+                            {panelSequence.length > 0 && (
+                                <div className="print-section">
+                                    <h3>Séquence de coupe</h3>
+                                    <ol>
+                                        {panelSequence.map((step) => (
+                                            <li key={`print-step-${panelIndex}-${step.step_number}`}>
+                                                {step.step_number}. {step.description}
+                                            </li>
+                                        ))}
+                                    </ol>
+                                </div>
+                            )}
+                        </article>
+                    );
+                })}
+            </section>
         </div>
     );
 }

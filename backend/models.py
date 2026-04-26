@@ -50,7 +50,6 @@ class Cut(BaseModel):
     quantity: int = Field(1, ge=1, description="Quantité à découper")
     grain_direction: WoodGrainDirection = Field(WoodGrainDirection.ANY, description="Direction du fil obligatoire")
     edge_type: EdgeType = Field(EdgeType.NONE, description="Type de chant")
-    allow_rotation: bool = Field(True, description="Peut être tournée à 90°")
     tolerance_mm: float = Field(0, ge=0, description="Tolérance en mm")
     notes: Optional[str] = None
 
@@ -59,6 +58,9 @@ class KerfSettings(BaseModel):
     """Configuration du trait de scie"""
     kerf_width_mm: float = Field(3.0, gt=0, description="Épaisseur du trait (mm)")
     first_cut_loss_mm: float = Field(5.0, ge=0, description="Perte première coupe (mm)")
+    minimum_cut_mm: float = Field(0.0, ge=0, description="Taille minimum acceptable pour une recoupe ou une chute")
+    max_cut_length_enabled: bool = Field(False, description="Activer une limite de longueur de coupe")
+    max_cut_length_mm: Optional[float] = Field(None, gt=0, description="Longueur maximale d'une coupe")
     apply_compensation: bool = Field(True, description="Compenser automatiquement")
 
 
@@ -69,7 +71,7 @@ class OptimizationRequest(BaseModel):
     cuts: List[Cut] = Field(..., description="Découpes à réaliser", min_items=1)
     kerf: KerfSettings = Field(default_factory=KerfSettings, description="Paramètres trait de scie")
     strategy: OptimizationStrategy = Field(OptimizationStrategy.BALANCED, description="Stratégie optimisation")
-    max_solutions: int = Field(3, ge=1, le=10, description="Nombre max solutions")
+    max_solutions: int = Field(3, ge=1, le=50, description="Nombre max solutions")
 
 
 class CutPosition(BaseModel):
@@ -89,7 +91,9 @@ class PanelLayout(BaseModel):
     panel_name: str
     panel_width_mm: float
     panel_height_mm: float
+    strip_direction: Optional[str] = Field(None, description="Orientation des bandes guillotine")
     cuts: List[CutPosition] = Field(default_factory=list)
+    offcuts: List[Dict[str, float]] = Field(default_factory=list)
     waste_mm2: float = 0
     usage_percent: float = 0
 
@@ -116,6 +120,7 @@ class OptimizationResult(BaseModel):
     total_cost: float
     
     layouts: List[PanelLayout] = Field(default_factory=list)
+    cut_plan: List[CutStep] = Field(default_factory=list)
     cut_sequence: List[CutStep] = Field(default_factory=list)
     
     score: float = 0  # Score global d'optimisation

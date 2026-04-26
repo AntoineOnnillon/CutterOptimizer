@@ -9,10 +9,11 @@ Tests implémentés en v1.0 : basiques
 
 import pytest
 from models import (
-    Panel, Cut, OptimizationRequest, 
-    OptimizationStrategy, WoodGrainDirection
+    Panel, Cut, OptimizationRequest,
+    OptimizationStrategy, WoodGrainDirection, KerfSettings,
+    PanelLayout, CutPosition
 )
-from optimizer import CutterOptimizer
+from optimizer import CutterOptimizer, GuillotineRect
 from datetime import datetime
 
 
@@ -130,6 +131,232 @@ class TestOptimizer:
                 for cut in layout.cuts:
                     assert cut.x_mm + cut.width_mm <= layout.panel_width_mm
                     assert cut.y_mm + cut.height_mm <= layout.panel_height_mm
+
+    def test_grain_direction_forces_rotation_when_needed(self):
+        """Le fil obligatoire d'une piece doit suivre le fil du panneau."""
+        request = OptimizationRequest(
+            project_name="Fil du bois",
+            panels=[
+                Panel(
+                    name="Panneau fil horizontal",
+                    width_mm=1000,
+                    height_mm=700,
+                    thickness_mm=18,
+                    quantity=1,
+                    grain_direction=WoodGrainDirection.HORIZONTAL,
+                )
+            ],
+            cuts=[
+                Cut(
+                    name="Piece fil vertical",
+                    width_mm=700,
+                    height_mm=300,
+                    quantity=1,
+                    grain_direction=WoodGrainDirection.VERTICAL,
+                )
+            ],
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=1,
+        )
+
+        result = CutterOptimizer(request).optimize()[0]
+        placed = result.layouts[0].cuts[0]
+
+        assert placed.rotated is True
+        assert placed.width_mm == 300
+        assert placed.height_mm == 700
+
+    def test_guillotine_keeps_largest_offcut_variant(self):
+        """Regression: mêmes pièces visibles, mais meilleure séquence de chutes."""
+        request = OptimizationRequest(
+            project_name="Bibliotheque",
+            panels=[
+                Panel(
+                    name="Panneau",
+                    width_mm=2500,
+                    height_mm=1220,
+                    thickness_mm=18,
+                    quantity=1,
+                )
+            ],
+            cuts=[
+                Cut(name="Avant", width_mm=810, height_mm=550, quantity=1),
+                Cut(name="Arriere", width_mm=810, height_mm=540, quantity=1),
+                Cut(name="Bas/Haut", width_mm=550, height_mm=550, quantity=2),
+                Cut(name="D/G", width_mm=545, height_mm=810, quantity=2),
+            ],
+            kerf=KerfSettings(kerf_width_mm=3, minimum_cut_mm=20),
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=1,
+        )
+
+        result = CutterOptimizer(request).optimize()[0]
+        layout = result.layouts[0]
+        largest_offcut = max(layout.offcuts, key=lambda item: item["area_mm2"])
+        side_panels = [
+            cut for cut in layout.cuts
+            if cut.cut_name == "D/G" and not cut.rotated
+        ]
+
+        assert result.panels_needed == 1
+        assert result.total_cuts_count == 9
+        assert layout.strip_direction == "guillotine"
+        assert round(largest_offcut["width_mm"]) == 1134
+        assert round(largest_offcut["height_mm"]) == 407
+        assert len(side_panels) == 2
+
+    def test_equivalent_solutions_are_filtered(self):
+        """Les variantes avec les mêmes métriques utiles ne polluent pas la liste."""
+        request = OptimizationRequest(
+            project_name="Bibliotheque",
+            panels=[
+                Panel(
+                    name="Panneau",
+                    width_mm=2500,
+                    height_mm=1220,
+                    thickness_mm=18,
+                    quantity=1,
+                )
+            ],
+            cuts=[
+                Cut(name="Avant", width_mm=810, height_mm=550, quantity=1),
+                Cut(name="Arriere", width_mm=810, height_mm=540, quantity=1),
+                Cut(name="Bas/Haut", width_mm=550, height_mm=550, quantity=2),
+                Cut(name="D/G", width_mm=545, height_mm=810, quantity=2),
+            ],
+            kerf=KerfSettings(kerf_width_mm=3, minimum_cut_mm=20),
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=20,
+        )
+
+        optimizer = CutterOptimizer(request)
+        results = optimizer.optimize()
+        keys = [
+            optimizer._solution_equivalence_signature(result)
+            for result in results
+        ]
+
+        assert len(results) < request.max_solutions
+        assert len(keys) == len(set(keys))
+        assert sum(1 for result in results if result.total_cuts_count == 9) >= 2
+
+    def test_cut_sequence_counts_trim_cuts(self, simple_request):
+        """Une piece plus petite que sa bande doit avoir une recoupe."""
+        optimizer = CutterOptimizer(simple_request)
+        layout = PanelLayout(
+            panel_index=0,
+            panel_name="Panneau",
+            panel_width_mm=1000,
+            panel_height_mm=600,
+            strip_direction="horizontal",
+            cuts=[
+                CutPosition(
+                    cut_id="a",
+                    cut_name="A",
+                    x_mm=0,
+                    y_mm=0,
+                    width_mm=400,
+                    height_mm=490,
+                ),
+                CutPosition(
+                    cut_id="b",
+                    cut_name="B",
+                    x_mm=403,
+                    y_mm=0,
+                    width_mm=400,
+                    height_mm=500,
+                ),
+            ],
+        )
+
+        result = optimizer._build_result([layout])
+        descriptions = [step.description for step in result.cut_sequence]
+
+        assert result.total_cuts_count == 4
+        assert any("Recoupe de A" in description for description in descriptions)
+        assert result.layouts[0].offcuts
+        assert any(
+            round(offcut["width_mm"]) == 1000 and round(offcut["height_mm"]) == 97
+            for offcut in result.layouts[0].offcuts
+        )
+
+    def test_guillotine_sequence_uses_piece_relative_positions(self, simple_request):
+        """La sequence operateur doit mesurer depuis le morceau courant."""
+        optimizer = CutterOptimizer(simple_request)
+        rect = GuillotineRect(
+            layout_index=0,
+            x=748,
+            y=0,
+            width=1752,
+            height=1250,
+        )
+
+        sequence = optimizer._guillotine_cut_steps_for_choice(
+            rect,
+            width=745,
+            height=1250,
+            split_mode="vertical_first",
+            panel_number=1,
+            relative_to_piece=True,
+        )
+        plan = optimizer._guillotine_cut_steps_for_choice(
+            rect,
+            width=745,
+            height=1250,
+            split_mode="vertical_first",
+            panel_number=1,
+            relative_to_piece=False,
+        )
+
+        assert sequence[0].cut_position_mm == 745
+        assert "a 745 mm" in sequence[0].description
+        assert "1493" not in sequence[0].description
+        assert plan[0].cut_position_mm == 1493
+
+    def test_max_cut_length_can_be_enabled_or_disabled(self):
+        """La limite de longueur ne s'applique que quand elle est active."""
+        request_data = {
+            "project_name": "Longueur max",
+            "panels": [
+                Panel(
+                    name="Panneau",
+                    width_mm=1000,
+                    height_mm=500,
+                    thickness_mm=18,
+                    quantity=1,
+                )
+            ],
+            "cuts": [
+                Cut(
+                    name="Piece",
+                    width_mm=400,
+                    height_mm=500,
+                    quantity=1,
+                )
+            ],
+            "max_solutions": 1,
+        }
+
+        disabled_request = OptimizationRequest(
+            **request_data,
+            kerf=KerfSettings(
+                kerf_width_mm=3,
+                max_cut_length_enabled=False,
+                max_cut_length_mm=450,
+            ),
+        )
+        enabled_request = OptimizationRequest(
+            **request_data,
+            kerf=KerfSettings(
+                kerf_width_mm=3,
+                max_cut_length_enabled=True,
+                max_cut_length_mm=450,
+            ),
+        )
+
+        assert CutterOptimizer(disabled_request).optimize()
+        with pytest.raises(ValueError):
+            CutterOptimizer(enabled_request).optimize()
 
 
 class TestPlacementLogic:

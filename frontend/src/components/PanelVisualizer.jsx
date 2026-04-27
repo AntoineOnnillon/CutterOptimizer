@@ -43,6 +43,13 @@ function PanelVisualizer({ layout, printMode = false }) {
     const sortedOffcuts = [...offcuts].sort(
         (a, b) => (b.area_mm2 || 0) - (a.area_mm2 || 0)
     );
+    const panelEdgeBands = layout.edge_bands || {};
+    const panelEdgeBandEntries = [
+        { side: 'top', label: 'H', value: panelEdgeBands.top },
+        { side: 'right', label: 'D', value: panelEdgeBands.right },
+        { side: 'bottom', label: 'B', value: panelEdgeBands.bottom },
+        { side: 'left', label: 'G', value: panelEdgeBands.left },
+    ].filter((edge) => edge.value);
     const largestOffcut = sortedOffcuts.reduce((largest, offcut) => {
         if (!largest || (offcut.area_mm2 || 0) > (largest.area_mm2 || 0)) {
             return offcut;
@@ -110,6 +117,104 @@ function PanelVisualizer({ layout, printMode = false }) {
                     stroke="#8B7500"
                     strokeWidth="2"
                 />
+
+                {/* Chants existants du panneau */}
+                {panelEdgeBandEntries.map((edge) => {
+                    if (edge.side === 'top') {
+                        return (
+                            <g key={`panel-edge-${edge.side}`}>
+                                <line
+                                    x1={toCanvasX(0)}
+                                    y1={toCanvasY(0)}
+                                    x2={toCanvasX(layout.panel_width_mm)}
+                                    y2={toCanvasY(0)}
+                                    stroke="#2563EB"
+                                    strokeWidth="4"
+                                />
+                                <text
+                                    x={toCanvasX(layout.panel_width_mm / 2)}
+                                    y={ORIGIN_Y - 6}
+                                    textAnchor="middle"
+                                    fontSize="11"
+                                    fontWeight="600"
+                                    fill="#1D4ED8"
+                                >
+                                    {edge.label}: {edge.value}
+                                </text>
+                            </g>
+                        );
+                    }
+                    if (edge.side === 'right') {
+                        return (
+                            <g key={`panel-edge-${edge.side}`}>
+                                <line
+                                    x1={toCanvasX(layout.panel_width_mm)}
+                                    y1={toCanvasY(0)}
+                                    x2={toCanvasX(layout.panel_width_mm)}
+                                    y2={toCanvasY(layout.panel_height_mm)}
+                                    stroke="#2563EB"
+                                    strokeWidth="4"
+                                />
+                                <text
+                                    x={toCanvasX(layout.panel_width_mm) + 8}
+                                    y={toCanvasY(layout.panel_height_mm / 2)}
+                                    textAnchor="start"
+                                    fontSize="11"
+                                    fontWeight="600"
+                                    fill="#1D4ED8"
+                                >
+                                    {edge.label}: {edge.value}
+                                </text>
+                            </g>
+                        );
+                    }
+                    if (edge.side === 'bottom') {
+                        return (
+                            <g key={`panel-edge-${edge.side}`}>
+                                <line
+                                    x1={toCanvasX(0)}
+                                    y1={toCanvasY(layout.panel_height_mm)}
+                                    x2={toCanvasX(layout.panel_width_mm)}
+                                    y2={toCanvasY(layout.panel_height_mm)}
+                                    stroke="#2563EB"
+                                    strokeWidth="4"
+                                />
+                                <text
+                                    x={toCanvasX(layout.panel_width_mm / 2)}
+                                    y={toCanvasY(layout.panel_height_mm) + 16}
+                                    textAnchor="middle"
+                                    fontSize="11"
+                                    fontWeight="600"
+                                    fill="#1D4ED8"
+                                >
+                                    {edge.label}: {edge.value}
+                                </text>
+                            </g>
+                        );
+                    }
+                    return (
+                        <g key={`panel-edge-${edge.side}`}>
+                            <line
+                                x1={toCanvasX(0)}
+                                y1={toCanvasY(0)}
+                                x2={toCanvasX(0)}
+                                y2={toCanvasY(layout.panel_height_mm)}
+                                stroke="#2563EB"
+                                strokeWidth="4"
+                            />
+                            <text
+                                x={ORIGIN_X - 8}
+                                y={toCanvasY(layout.panel_height_mm / 2)}
+                                textAnchor="end"
+                                fontSize="11"
+                                fontWeight="600"
+                                fill="#1D4ED8"
+                            >
+                                {edge.label}: {edge.value}
+                            </text>
+                        </g>
+                    );
+                })}
 
                 {/* Chutes réelles */}
                 {offcuts.map((offcut, index) => (

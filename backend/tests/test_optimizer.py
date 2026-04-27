@@ -11,7 +11,7 @@ import pytest
 from models import (
     Panel, Cut, OptimizationRequest,
     OptimizationStrategy, WoodGrainDirection, KerfSettings,
-    PanelLayout, CutPosition
+    PanelLayout, CutPosition, EdgeBandSet
 )
 from optimizer import CutterOptimizer, GuillotineRect
 from datetime import datetime
@@ -165,6 +165,134 @@ class TestOptimizer:
         assert placed.rotated is True
         assert placed.width_mm == 300
         assert placed.height_mm == 700
+
+    def test_edge_band_requires_matching_panel_edge(self):
+        """Un chant requis doit tomber sur un bord panneau portant le même chant."""
+        request = OptimizationRequest(
+            project_name="Chants",
+            panels=[
+                Panel(
+                    name="Panneau",
+                    width_mm=1000,
+                    height_mm=700,
+                    thickness_mm=18,
+                    quantity=1,
+                    edge_bands=EdgeBandSet(top="ABS blanc"),
+                )
+            ],
+            cuts=[
+                Cut(
+                    name="Piece",
+                    width_mm=300,
+                    height_mm=300,
+                    quantity=1,
+                    required_edge_bands=EdgeBandSet(top="ABS blanc"),
+                )
+            ],
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=1,
+        )
+
+        result = CutterOptimizer(request).optimize()[0]
+        placed = result.layouts[0].cuts[0]
+
+        assert placed.y_mm == 0
+        assert placed.required_edge_bands.top == "ABS blanc"
+
+    def test_edge_band_can_use_bottom_panel_edge(self):
+        """Un chant requis en bas doit pouvoir s'ancrer sur le bas du panneau."""
+        request = OptimizationRequest(
+            project_name="Chant bas",
+            panels=[
+                Panel(
+                    name="Panneau",
+                    width_mm=1000,
+                    height_mm=700,
+                    thickness_mm=18,
+                    quantity=1,
+                    edge_bands=EdgeBandSet(bottom="ABS blanc"),
+                )
+            ],
+            cuts=[
+                Cut(
+                    name="Piece",
+                    width_mm=300,
+                    height_mm=200,
+                    quantity=1,
+                    required_edge_bands=EdgeBandSet(bottom="ABS blanc"),
+                )
+            ],
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=1,
+        )
+
+        result = CutterOptimizer(request).optimize()[0]
+        placed = result.layouts[0].cuts[0]
+
+        assert placed.y_mm + placed.height_mm == request.panels[0].height_mm
+
+    def test_edge_band_can_use_opposite_edge_with_180_turn(self):
+        """Une piece peut utiliser le bord oppose si une rotation 180 degres suffit."""
+        request = OptimizationRequest(
+            project_name="Chants haut bas",
+            panels=[
+                Panel(
+                    name="Panneau",
+                    width_mm=1000,
+                    height_mm=600,
+                    thickness_mm=18,
+                    quantity=1,
+                    edge_bands=EdgeBandSet(top="ABS blanc", bottom="ABS blanc"),
+                )
+            ],
+            cuts=[
+                Cut(
+                    name="Piece",
+                    width_mm=600,
+                    height_mm=250,
+                    quantity=2,
+                    required_edge_bands=EdgeBandSet(top="ABS blanc"),
+                )
+            ],
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=1,
+        )
+
+        result = CutterOptimizer(request).optimize()[0]
+        cuts = result.layouts[0].cuts
+
+        assert any(cut.y_mm == 0 for cut in cuts)
+        assert any(cut.y_mm + cut.height_mm == request.panels[0].height_mm for cut in cuts)
+
+    def test_edge_band_rejects_missing_matching_panel_edge(self):
+        """Une solution est invalide si le chant requis n'existe pas au bon bord."""
+        request = OptimizationRequest(
+            project_name="Chants invalides",
+            panels=[
+                Panel(
+                    name="Panneau",
+                    width_mm=1000,
+                    height_mm=700,
+                    thickness_mm=18,
+                    quantity=1,
+                    edge_bands=EdgeBandSet(top="ABS blanc"),
+                )
+            ],
+            cuts=[
+                Cut(
+                    name="Piece",
+                    width_mm=300,
+                    height_mm=300,
+                    quantity=1,
+                    required_edge_bands=EdgeBandSet(top="ABS noir"),
+                )
+            ],
+            strategy=OptimizationStrategy.MIN_CUTS,
+            max_solutions=1,
+        )
+
+        with pytest.raises(ValueError):
+            CutterOptimizer(request).optimize()
 
     def test_guillotine_keeps_largest_offcut_variant(self):
         """Regression: mêmes pièces visibles, mais meilleure séquence de chutes."""

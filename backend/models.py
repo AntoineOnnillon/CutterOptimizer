@@ -18,15 +18,15 @@ class WoodGrainDirection(str, Enum):
     ANY = "any"
 
 
-class EdgeType(str, Enum):
-    """Type de chant"""
-    NONE = "none"
-    SINGLE = "single"  # 1 côté
-    DOUBLE = "double"  # 2 côtés opposés
-    FULL = "full"  # 4 côtés
-
-
 # ======================== MODELS ========================
+
+class EdgeBandSet(BaseModel):
+    """Chants par côté: haut, droite, bas, gauche"""
+    top: Optional[str] = Field(None, description="Chant côté haut")
+    right: Optional[str] = Field(None, description="Chant côté droit")
+    bottom: Optional[str] = Field(None, description="Chant côté bas")
+    left: Optional[str] = Field(None, description="Chant côté gauche")
+
 
 class Panel(BaseModel):
     """Panneau de bois à découper"""
@@ -37,6 +37,7 @@ class Panel(BaseModel):
     thickness_mm: float = Field(..., gt=0, description="Épaisseur en mm")
     quantity: int = Field(1, ge=1, description="Quantité en stock")
     grain_direction: WoodGrainDirection = Field(WoodGrainDirection.ANY, description="Direction du fil")
+    edge_bands: EdgeBandSet = Field(default_factory=EdgeBandSet, description="Chants existants sur le panneau")
     price_per_panel: float = Field(0, ge=0, description="Prix par panneau")
     notes: Optional[str] = None
 
@@ -49,7 +50,7 @@ class Cut(BaseModel):
     height_mm: float = Field(..., gt=0, description="Hauteur finale en mm")
     quantity: int = Field(1, ge=1, description="Quantité à découper")
     grain_direction: WoodGrainDirection = Field(WoodGrainDirection.ANY, description="Direction du fil obligatoire")
-    edge_type: EdgeType = Field(EdgeType.NONE, description="Type de chant")
+    required_edge_bands: EdgeBandSet = Field(default_factory=EdgeBandSet, description="Chants obligatoires par tranche")
     tolerance_mm: float = Field(0, ge=0, description="Tolérance en mm")
     notes: Optional[str] = None
 
@@ -83,6 +84,7 @@ class CutPosition(BaseModel):
     width_mm: float
     height_mm: float
     rotated: bool = False
+    required_edge_bands: EdgeBandSet = Field(default_factory=EdgeBandSet)
 
 
 class PanelLayout(BaseModel):
@@ -92,6 +94,7 @@ class PanelLayout(BaseModel):
     panel_width_mm: float
     panel_height_mm: float
     strip_direction: Optional[str] = Field(None, description="Orientation des bandes guillotine")
+    edge_bands: EdgeBandSet = Field(default_factory=EdgeBandSet, description="Chants existants du panneau")
     cuts: List[CutPosition] = Field(default_factory=list)
     offcuts: List[Dict[str, float]] = Field(default_factory=list)
     waste_mm2: float = 0

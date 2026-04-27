@@ -321,22 +321,57 @@ class CutterOptimizer:
             for width, height, rotated in self._orientations(instance.cut, "natural", panel):
                 if width > rect.width + self.EPSILON or height > rect.height + self.EPSILON:
                     continue
-                for split_mode in ("vertical_first", "horizontal_first"):
-                    if not self._guillotine_split_is_acceptable(rect, width, height, split_mode):
+                for x, y in self._guillotine_placement_positions(
+                    panel,
+                    instance.cut,
+                    rect,
+                    width,
+                    height,
+                    rotated,
+                ):
+                    if not self._edge_bands_are_compatible(
+                        panel,
+                        instance.cut,
+                        x,
+                        y,
+                        width,
+                        height,
+                        rotated,
+                    ):
                         continue
-                    choices.append(
-                        (
-                            "existing",
-                            rect_index,
-                            None,
-                            None,
+                    for split_mode in ("vertical_first", "horizontal_first"):
+                        if not self._guillotine_split_is_acceptable(
+                            rect,
                             width,
                             height,
-                            rotated,
                             split_mode,
-                            self._guillotine_choice_score(rect, width, height, rotated, split_mode),
+                            x,
+                            y,
+                        ):
+                            continue
+                        choices.append(
+                            (
+                                "existing",
+                                rect_index,
+                                None,
+                                None,
+                                x,
+                                y,
+                                width,
+                                height,
+                                rotated,
+                                split_mode,
+                                self._guillotine_choice_score(
+                                    rect,
+                                    width,
+                                    height,
+                                    rotated,
+                                    split_mode,
+                                    x,
+                                    y,
+                                ),
+                            )
                         )
-                    )
 
         return self._dedupe_guillotine_choices(choices)
 
@@ -354,22 +389,57 @@ class CutterOptimizer:
             for width, height, rotated in self._orientations(instance.cut, "natural", panel):
                 if width > rect.width + self.EPSILON or height > rect.height + self.EPSILON:
                     continue
-                for split_mode in ("vertical_first", "horizontal_first"):
-                    if not self._guillotine_split_is_acceptable(rect, width, height, split_mode):
+                for x, y in self._guillotine_placement_positions(
+                    panel,
+                    instance.cut,
+                    rect,
+                    width,
+                    height,
+                    rotated,
+                ):
+                    if not self._edge_bands_are_compatible(
+                        panel,
+                        instance.cut,
+                        x,
+                        y,
+                        width,
+                        height,
+                        rotated,
+                    ):
                         continue
-                    choices.append(
-                        (
-                            "new_panel",
-                            None,
-                            stock_index,
-                            None,
+                    for split_mode in ("vertical_first", "horizontal_first"):
+                        if not self._guillotine_split_is_acceptable(
+                            rect,
                             width,
                             height,
-                            rotated,
                             split_mode,
-                            self._guillotine_choice_score(rect, width, height, rotated, split_mode),
+                            x,
+                            y,
+                        ):
+                            continue
+                        choices.append(
+                            (
+                                "new_panel",
+                                None,
+                                stock_index,
+                                None,
+                                x,
+                                y,
+                                width,
+                                height,
+                                rotated,
+                                split_mode,
+                                self._guillotine_choice_score(
+                                    rect,
+                                    width,
+                                    height,
+                                    rotated,
+                                    split_mode,
+                                    x,
+                                    y,
+                                ),
+                            )
                         )
-                    )
 
         return self._dedupe_guillotine_choices(choices)
 
@@ -381,15 +451,22 @@ class CutterOptimizer:
                 deduped[key] = choice
         return list(deduped.values())
 
-    def _guillotine_choice_score(self, rect: GuillotineRect, width: float, height: float, rotated: bool, split_mode: str):
-        right_area = max(rect.width - width - self.kerf, 0) * (
-            rect.height if split_mode == "vertical_first" else height
-        )
-        bottom_area = (
-            width if split_mode == "vertical_first" else rect.width
-        ) * max(rect.height - height - self.kerf, 0)
-        largest_offcut = max(right_area, bottom_area)
-        leftover_area = right_area + bottom_area
+    def _guillotine_choice_score(
+        self,
+        rect: GuillotineRect,
+        width: float,
+        height: float,
+        rotated: bool,
+        split_mode: str,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+    ):
+        x = rect.x if x is None else x
+        y = rect.y if y is None else y
+        remainders = self._split_guillotine_rect(rect, width, height, split_mode, x, y)
+        offcut_areas = [item.width * item.height for item in remainders]
+        largest_offcut = max(offcut_areas, default=0)
+        leftover_area = sum(offcut_areas)
 
         return (
             float(rotated),
@@ -404,23 +481,35 @@ class CutterOptimizer:
         width: float,
         height: float,
         split_mode: str,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
     ) -> bool:
-        right_width = rect.width - width - self.kerf
-        bottom_height = rect.height - height - self.kerf
+        x = rect.x if x is None else x
+        y = rect.y if y is None else y
+
+        if not self._guillotine_position_is_corner_aligned(rect, x, y, width, height):
+            return False
+
+        left_gap, right_gap, top_gap, bottom_gap = self._guillotine_gaps(rect, x, y, width, height)
+        side_gap = max(left_gap, right_gap)
+        cross_gap = max(top_gap, bottom_gap)
+        side_remainder = side_gap - self.kerf if side_gap > self.EPSILON else 0
+        cross_remainder = cross_gap - self.kerf if cross_gap > self.EPSILON else 0
+
+        if not self._is_acceptable_cut_size(side_remainder):
+            return False
+        if not self._is_acceptable_cut_size(cross_remainder):
+            return False
 
         if split_mode == "vertical_first":
             return (
-                self._is_acceptable_cut_size(right_width)
-                and self._is_acceptable_cut_size(bottom_height)
-                and self._is_allowed_cut_length(rect.height if right_width > self.EPSILON else 0)
-                and self._is_allowed_cut_length(width if bottom_height > self.EPSILON else 0)
+                self._is_allowed_cut_length(rect.height if side_remainder > self.EPSILON else 0)
+                and self._is_allowed_cut_length(width if cross_remainder > self.EPSILON else 0)
             )
 
         return (
-            self._is_acceptable_cut_size(bottom_height)
-            and self._is_acceptable_cut_size(right_width)
-            and self._is_allowed_cut_length(rect.width if bottom_height > self.EPSILON else 0)
-            and self._is_allowed_cut_length(height if right_width > self.EPSILON else 0)
+            self._is_allowed_cut_length(rect.width if cross_remainder > self.EPSILON else 0)
+            and self._is_allowed_cut_length(height if side_remainder > self.EPSILON else 0)
         )
 
     def _apply_guillotine_choice(
@@ -438,6 +527,8 @@ class CutterOptimizer:
             rect_index,
             stock_index,
             _unused,
+            x,
+            y,
             width,
             height,
             rotated,
@@ -461,6 +552,7 @@ class CutterOptimizer:
                     panel_width_mm=panel.width_mm,
                     panel_height_mm=panel.height_mm,
                     strip_direction="guillotine",
+                    edge_bands=copy.deepcopy(panel.edge_bands),
                 )
             )
             rect = GuillotineRect(
@@ -478,15 +570,16 @@ class CutterOptimizer:
             CutPosition(
                 cut_id=instance.cut_id,
                 cut_name=instance.cut.name,
-                x_mm=rect.x,
-                y_mm=rect.y,
+                x_mm=x,
+                y_mm=y,
                 width_mm=width,
                 height_mm=height,
                 rotated=rotated,
+                required_edge_bands=copy.deepcopy(instance.cut.required_edge_bands),
             )
         )
 
-        remainders = self._split_guillotine_rect(rect, width, height, split_mode)
+        remainders = self._split_guillotine_rect(rect, width, height, split_mode, x, y)
         next_free_rects.extend(remainders)
         self._update_layout_stats(next_layouts[layout_index])
         next_sequence.extend(
@@ -497,6 +590,8 @@ class CutterOptimizer:
                 split_mode,
                 layout_index + 1,
                 relative_to_piece=True,
+                x=x,
+                y=y,
             )
         )
         next_plan.extend(
@@ -507,6 +602,8 @@ class CutterOptimizer:
                 split_mode,
                 layout_index + 1,
                 relative_to_piece=False,
+                x=x,
+                y=y,
             )
         )
 
@@ -518,55 +615,141 @@ class CutterOptimizer:
         width: float,
         height: float,
         split_mode: str,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
     ) -> List[GuillotineRect]:
-        right_width = rect.width - width - self.kerf
-        bottom_height = rect.height - height - self.kerf
+        x = rect.x if x is None else x
+        y = rect.y if y is None else y
+        left_gap, right_gap, top_gap, bottom_gap = self._guillotine_gaps(rect, x, y, width, height)
+        left_width = left_gap - self.kerf
+        right_width = right_gap - self.kerf
+        top_height = top_gap - self.kerf
+        bottom_height = bottom_gap - self.kerf
         remainders: List[GuillotineRect] = []
 
+        def add_remainder(rx: float, ry: float, rwidth: float, rheight: float) -> None:
+            if rwidth <= self.EPSILON or rheight <= self.EPSILON:
+                return
+            remainders.append(
+                GuillotineRect(
+                    layout_index=rect.layout_index,
+                    x=rx,
+                    y=ry,
+                    width=rwidth,
+                    height=rheight,
+                )
+            )
+
         if split_mode == "vertical_first":
-            if right_width > self.EPSILON:
-                remainders.append(
-                    GuillotineRect(
-                        layout_index=rect.layout_index,
-                        x=rect.x + width + self.kerf,
-                        y=rect.y,
-                        width=right_width,
-                        height=rect.height,
-                    )
-                )
-            if bottom_height > self.EPSILON:
-                remainders.append(
-                    GuillotineRect(
-                        layout_index=rect.layout_index,
-                        x=rect.x,
-                        y=rect.y + height + self.kerf,
-                        width=width,
-                        height=bottom_height,
-                    )
-                )
+            if left_gap > self.EPSILON:
+                add_remainder(rect.x, rect.y, left_width, rect.height)
+            elif right_gap > self.EPSILON:
+                add_remainder(x + width + self.kerf, rect.y, right_width, rect.height)
+
+            if top_gap > self.EPSILON:
+                add_remainder(x, rect.y, width, top_height)
+            elif bottom_gap > self.EPSILON:
+                add_remainder(x, y + height + self.kerf, width, bottom_height)
         else:
-            if bottom_height > self.EPSILON:
-                remainders.append(
-                    GuillotineRect(
-                        layout_index=rect.layout_index,
-                        x=rect.x,
-                        y=rect.y + height + self.kerf,
-                        width=rect.width,
-                        height=bottom_height,
-                    )
-                )
-            if right_width > self.EPSILON:
-                remainders.append(
-                    GuillotineRect(
-                        layout_index=rect.layout_index,
-                        x=rect.x + width + self.kerf,
-                        y=rect.y,
-                        width=right_width,
-                        height=height,
-                    )
-                )
+            if top_gap > self.EPSILON:
+                add_remainder(rect.x, rect.y, rect.width, top_height)
+            elif bottom_gap > self.EPSILON:
+                add_remainder(rect.x, y + height + self.kerf, rect.width, bottom_height)
+
+            if left_gap > self.EPSILON:
+                add_remainder(rect.x, y, left_width, height)
+            elif right_gap > self.EPSILON:
+                add_remainder(x + width + self.kerf, y, right_width, height)
 
         return remainders
+
+    def _guillotine_placement_positions(
+        self,
+        panel: Panel,
+        cut: Cut,
+        rect: GuillotineRect,
+        width: float,
+        height: float,
+        rotated: bool,
+    ) -> List[Tuple[float, float]]:
+        requirements = self._edge_band_requirements(cut.required_edge_bands)
+        if not requirements:
+            return [(rect.x, rect.y)]
+
+        positions = set()
+        for variant in self._placed_edge_requirement_variants(cut.required_edge_bands, rotated):
+            x = rect.x
+            y = rect.y
+
+            if "left" in variant and "right" in variant:
+                if abs(width - panel.width_mm) > self.EPSILON:
+                    continue
+                x = 0
+            elif "left" in variant:
+                x = 0
+            elif "right" in variant:
+                x = panel.width_mm - width
+
+            if "top" in variant and "bottom" in variant:
+                if abs(height - panel.height_mm) > self.EPSILON:
+                    continue
+                y = 0
+            elif "top" in variant:
+                y = 0
+            elif "bottom" in variant:
+                y = panel.height_mm - height
+
+            if self._position_is_inside_rect(rect, x, y, width, height):
+                positions.add((round(x, 6), round(y, 6)))
+
+        return sorted(positions, key=lambda item: (item[1], item[0]))
+
+    def _position_is_inside_rect(
+        self,
+        rect: GuillotineRect,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+    ) -> bool:
+        return (
+            x + self.EPSILON >= rect.x
+            and y + self.EPSILON >= rect.y
+            and x + width <= rect.x + rect.width + self.EPSILON
+            and y + height <= rect.y + rect.height + self.EPSILON
+        )
+
+    def _guillotine_position_is_corner_aligned(
+        self,
+        rect: GuillotineRect,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+    ) -> bool:
+        if not self._position_is_inside_rect(rect, x, y, width, height):
+            return False
+
+        left_gap, right_gap, top_gap, bottom_gap = self._guillotine_gaps(rect, x, y, width, height)
+        return (
+            (left_gap <= self.EPSILON or right_gap <= self.EPSILON)
+            and (top_gap <= self.EPSILON or bottom_gap <= self.EPSILON)
+        )
+
+    def _guillotine_gaps(
+        self,
+        rect: GuillotineRect,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+    ) -> Tuple[float, float, float, float]:
+        return (
+            max(x - rect.x, 0),
+            max((rect.x + rect.width) - (x + width), 0),
+            max(y - rect.y, 0),
+            max((rect.y + rect.height) - (y + height), 0),
+        )
 
     def _guillotine_cut_steps_for_choice(
         self,
@@ -576,10 +759,17 @@ class CutterOptimizer:
         split_mode: str,
         panel_number: int,
         relative_to_piece: bool,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
     ) -> List[CutStep]:
         steps: List[CutStep] = []
-        has_right = rect.width - width - self.kerf > self.EPSILON
-        has_bottom = rect.height - height - self.kerf > self.EPSILON
+        x = rect.x if x is None else x
+        y = rect.y if y is None else y
+        left_gap, right_gap, top_gap, bottom_gap = self._guillotine_gaps(rect, x, y, width, height)
+        has_left = left_gap - self.kerf > self.EPSILON
+        has_right = right_gap - self.kerf > self.EPSILON
+        has_top = top_gap - self.kerf > self.EPSILON
+        has_bottom = bottom_gap - self.kerf > self.EPSILON
 
         def step(description, is_longitudinal, position):
             steps.append(
@@ -593,8 +783,18 @@ class CutterOptimizer:
                 )
             )
 
-        def vertical_description(position: float, piece_width: float, piece_height: float) -> str:
+        def vertical_description(
+            position: float,
+            piece_width: float,
+            piece_height: float,
+            from_side: str,
+        ) -> str:
             if relative_to_piece:
+                if from_side == "right":
+                    return (
+                        f"Coupe verticale a {position:g} mm depuis la droite sur le morceau "
+                        f"{piece_width:g}x{piece_height:g}"
+                    )
                 return (
                     f"Coupe verticale a {position:g} mm sur le morceau "
                     f"{piece_width:g}x{piece_height:g}"
@@ -604,8 +804,18 @@ class CutterOptimizer:
                 f"dans le morceau {piece_width:g}x{piece_height:g}"
             )
 
-        def horizontal_description(position: float, piece_width: float, piece_height: float) -> str:
+        def horizontal_description(
+            position: float,
+            piece_width: float,
+            piece_height: float,
+            from_side: str,
+        ) -> str:
             if relative_to_piece:
+                if from_side == "bottom":
+                    return (
+                        f"Coupe horizontale a {position:g} mm depuis le bas sur le morceau "
+                        f"{piece_width:g}x{piece_height:g}"
+                    )
                 return (
                     f"Coupe horizontale a {position:g} mm sur le morceau "
                     f"{piece_width:g}x{piece_height:g}"
@@ -615,36 +825,34 @@ class CutterOptimizer:
                 f"dans le morceau {piece_width:g}x{piece_height:g}"
             )
 
+        def add_vertical_cut(piece_width: float, piece_height: float) -> None:
+            if has_left:
+                position = width if relative_to_piece else x
+                description = vertical_description(position, piece_width, piece_height, "right")
+            elif has_right:
+                position = width if relative_to_piece else x + width
+                description = vertical_description(position, piece_width, piece_height, "left")
+            else:
+                return
+            step(description, False, position)
+
+        def add_horizontal_cut(piece_width: float, piece_height: float) -> None:
+            if has_top:
+                position = height if relative_to_piece else y
+                description = horizontal_description(position, piece_width, piece_height, "bottom")
+            elif has_bottom:
+                position = height if relative_to_piece else y + height
+                description = horizontal_description(position, piece_width, piece_height, "top")
+            else:
+                return
+            step(description, True, position)
+
         if split_mode == "vertical_first":
-            if has_right:
-                position = width if relative_to_piece else rect.x + width
-                step(
-                    vertical_description(position, rect.width, rect.height),
-                    False,
-                    position,
-                )
-            if has_bottom:
-                position = height if relative_to_piece else rect.y + height
-                step(
-                    horizontal_description(position, width, rect.height),
-                    True,
-                    position,
-                )
+            add_vertical_cut(rect.width, rect.height)
+            add_horizontal_cut(width, rect.height)
         else:
-            if has_bottom:
-                position = height if relative_to_piece else rect.y + height
-                step(
-                    horizontal_description(position, rect.width, rect.height),
-                    True,
-                    position,
-                )
-            if has_right:
-                position = width if relative_to_piece else rect.x + width
-                step(
-                    vertical_description(position, rect.width, height),
-                    False,
-                    position,
-                )
+            add_horizontal_cut(rect.width, rect.height)
+            add_vertical_cut(rect.width, height)
 
         return steps
 
@@ -657,6 +865,7 @@ class CutterOptimizer:
                 round(cut.width_mm, 4),
                 round(cut.height_mm, 4),
                 cut.grain_direction,
+                self._edge_band_signature(cut.required_edge_bands),
             )
             remaining_counts[key] = remaining_counts.get(key, 0) + 1
 
@@ -781,7 +990,7 @@ class CutterOptimizer:
                 cut.width_mm,
                 cut.height_mm,
                 cut.grain_direction,
-                cut.edge_type,
+                self._edge_band_signature(cut.required_edge_bands),
             )
             if key in seen_keys:
                 continue
@@ -830,6 +1039,17 @@ class CutterOptimizer:
                         is_new_shelf=False,
                     ):
                         continue
+                    x, y = self._to_xy(primary_pos, shelf.offset, state.direction)
+                    if not self._edge_bands_are_compatible(
+                        panel,
+                        instance.cut,
+                        x,
+                        y,
+                        width,
+                        height,
+                        rotated,
+                    ):
+                        continue
                     score = self._placement_score(
                         state,
                         shelf,
@@ -875,6 +1095,17 @@ class CutterOptimizer:
                     is_new_shelf=True,
                 ):
                     continue
+                x, y = self._to_xy(0, cross_pos, state.direction)
+                if not self._edge_bands_are_compatible(
+                    panel,
+                    instance.cut,
+                    x,
+                    y,
+                    width,
+                    height,
+                    rotated,
+                ):
+                    continue
                 score = self._placement_score(
                     state,
                     shelf,
@@ -916,6 +1147,7 @@ class CutterOptimizer:
                     panel_width_mm=panel.width_mm,
                     panel_height_mm=panel.height_mm,
                     strip_direction=direction,
+                    edge_bands=copy.deepcopy(panel.edge_bands),
                 )
                 state = LayoutState(layout=layout, direction=direction, shelves=[])
                 panel_primary = self._panel_primary_length(layout, direction)
@@ -936,6 +1168,17 @@ class CutterOptimizer:
                         primary_size,
                         cross_size,
                         is_new_shelf=True,
+                    ):
+                        continue
+                    x, y = self._to_xy(0, 0, direction)
+                    if not self._edge_bands_are_compatible(
+                        panel,
+                        instance.cut,
+                        x,
+                        y,
+                        width,
+                        height,
+                        rotated,
                     ):
                         continue
                     score = self._placement_score(
@@ -1011,6 +1254,7 @@ class CutterOptimizer:
                 width_mm=width,
                 height_mm=height,
                 rotated=rotated,
+                required_edge_bands=copy.deepcopy(instance.cut.required_edge_bands),
             )
         )
         shelf.used_primary = max(shelf.used_primary, primary_pos + primary_size)
@@ -1028,6 +1272,7 @@ class CutterOptimizer:
                 round(cut.width_mm, 4),
                 round(cut.height_mm, 4),
                 cut.grain_direction,
+                self._edge_band_signature(cut.required_edge_bands),
             )
             remaining_counts[key] = remaining_counts.get(key, 0) + 1
 
@@ -1198,6 +1443,7 @@ class CutterOptimizer:
             panel_width_mm=panel.width_mm,
             panel_height_mm=panel.height_mm,
             strip_direction=direction,
+            edge_bands=copy.deepcopy(panel.edge_bands),
         )
         return LayoutState(layout=layout, direction=direction, shelves=[])
 
@@ -1324,6 +1570,16 @@ class CutterOptimizer:
                 continue
 
             x, y = self._to_xy(primary_pos, shelf.offset, state.direction)
+            if not self._edge_bands_are_compatible(
+                panel,
+                instance.cut,
+                x,
+                y,
+                actual_width,
+                actual_height,
+                rotated,
+            ):
+                continue
             score = self._placement_score(
                 state,
                 shelf,
@@ -1393,6 +1649,16 @@ class CutterOptimizer:
             ):
                 continue
             x, y = self._to_xy(0, cross_pos, state.direction)
+            if not self._edge_bands_are_compatible(
+                panel,
+                instance.cut,
+                x,
+                y,
+                actual_width,
+                actual_height,
+                rotated,
+            ):
+                continue
             score = self._placement_score(
                 state,
                 shelf,
@@ -1436,6 +1702,7 @@ class CutterOptimizer:
         if (
             abs(cut.width_mm - cut.height_mm) > self.EPSILON
             or self._grain_constraint_applies(cut, panel)
+            or self._edge_band_requirements(cut.required_edge_bands)
         ):
             candidates.append(rotated)
 
@@ -1454,6 +1721,148 @@ class CutterOptimizer:
             and cut.grain_direction != WoodGrainDirection.ANY
             and panel.grain_direction != WoodGrainDirection.ANY
         )
+
+    def _edge_band_signature(self, edge_bands) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str]]:
+        return (
+            edge_bands.top,
+            edge_bands.right,
+            edge_bands.bottom,
+            edge_bands.left,
+        )
+
+    def _edge_bands_are_compatible(
+        self,
+        panel: Panel,
+        cut: Cut,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+        rotated: bool,
+    ) -> bool:
+        if not self._edge_band_requirements(cut.required_edge_bands):
+            return True
+
+        for requirements in self._placed_edge_requirement_variants(cut.required_edge_bands, rotated):
+            if self._edge_band_requirement_variant_matches(
+                panel,
+                requirements,
+                x,
+                y,
+                width,
+                height,
+            ):
+                return True
+
+        return False
+
+    def _edge_band_requirements(self, edge_bands):
+        return {
+            side: self._normalize_edge_band_name(getattr(edge_bands, side))
+            for side in ("top", "right", "bottom", "left")
+            if self._normalize_edge_band_name(getattr(edge_bands, side))
+        }
+
+    def _placed_edge_requirement_variants(self, required_edge_bands, rotated: bool):
+        requirements = self._edge_band_requirements(required_edge_bands)
+        if not rotated:
+            turned_180 = {
+                "top": "bottom",
+                "right": "left",
+                "bottom": "top",
+                "left": "right",
+            }
+            return self._dedupe_edge_requirement_variants(
+                [
+                    requirements,
+                    {
+                        turned_180[final_side]: required_name
+                        for final_side, required_name in requirements.items()
+                    },
+                ]
+            )
+
+        clockwise = {
+            "top": "right",
+            "right": "bottom",
+            "bottom": "left",
+            "left": "top",
+        }
+        counter_clockwise = {
+            "top": "left",
+            "right": "top",
+            "bottom": "right",
+            "left": "bottom",
+        }
+
+        return self._dedupe_edge_requirement_variants(
+            [
+                {
+                    placed_side: required_name
+                    for final_side, required_name in requirements.items()
+                    for placed_side in (mapping[final_side],)
+                }
+                for mapping in (clockwise, counter_clockwise)
+            ]
+        )
+
+    def _dedupe_edge_requirement_variants(self, variants):
+        deduped = []
+        seen = set()
+
+        for variant in variants:
+            key = tuple(sorted(variant.items()))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(variant)
+
+        return deduped
+
+    def _edge_band_requirement_variant_matches(
+        self,
+        panel: Panel,
+        requirements,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+    ) -> bool:
+        for placed_side, required_name in requirements.items():
+            if not self._placed_side_is_on_panel_edge(panel, placed_side, x, y, width, height):
+                return False
+            panel_edge_name = self._normalize_edge_band_name(
+                getattr(panel.edge_bands, placed_side)
+            )
+            if panel_edge_name != required_name:
+                return False
+
+        return True
+
+    def _placed_side_is_on_panel_edge(
+        self,
+        panel: Panel,
+        side: str,
+        x: float,
+        y: float,
+        width: float,
+        height: float,
+    ) -> bool:
+        if side == "top":
+            return abs(y) <= self.EPSILON
+        if side == "right":
+            return abs((x + width) - panel.width_mm) <= self.EPSILON
+        if side == "bottom":
+            return abs((y + height) - panel.height_mm) <= self.EPSILON
+        if side == "left":
+            return abs(x) <= self.EPSILON
+        return False
+
+    def _normalize_edge_band_name(self, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = str(value).strip().casefold()
+        return normalized or None
 
     def _grain_is_compatible(self, cut: Cut, panel: Optional[Panel], rotated: bool) -> bool:
         if not self._grain_constraint_applies(cut, panel):
@@ -1604,6 +2013,7 @@ class CutterOptimizer:
             width_mm=candidate.width,
             height_mm=candidate.height,
             rotated=candidate.rotated,
+            required_edge_bands=copy.deepcopy(instance.cut.required_edge_bands),
         )
         candidate.state.layout.cuts.append(cut_pos)
 

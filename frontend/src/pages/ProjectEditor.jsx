@@ -6,6 +6,7 @@ import CutForm from '../components/CutForm';
 import axios from 'axios';
 
 function ProjectEditor({ project, onOptimize, onSave }) {
+    const edgeSides = ['top', 'right', 'bottom', 'left'];
     const projectId = project?.id;
     const [projectName, setProjectName] = useState(project?.project_name || 'Nouveau projet');
     const [panels, setPanels] = useState(project?.optimization_request?.panels || []);
@@ -21,6 +22,15 @@ function ProjectEditor({ project, onOptimize, onSave }) {
     );
     const [isOptimizing, setIsOptimizing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const edgeBandOptions = Array.from(
+        new Set(
+            panels.flatMap((panel) => (
+                Object.values(panel.edge_bands || {})
+                    .map((value) => String(value || '').trim())
+                    .filter(Boolean)
+            ))
+        )
+    ).sort((a, b) => a.localeCompare(b));
 
     const buildKerfSettings = () => ({
         kerf_width_mm: kerfWidth,
@@ -31,14 +41,28 @@ function ProjectEditor({ project, onOptimize, onSave }) {
         apply_compensation: true,
     });
 
+    const normalizeEdgeBands = (edgeBands = {}) => (
+        edgeSides.reduce((normalized, side) => {
+            const value = String(edgeBands?.[side] || '').trim();
+            normalized[side] = value || null;
+            return normalized;
+        }, {})
+    );
+
+    const normalizePanelForRequest = (panel) => ({
+        ...panel,
+        edge_bands: normalizeEdgeBands(panel.edge_bands),
+    });
+
     const normalizeCutForRequest = (cut) => {
-        const { allow_rotation, ...requestCut } = cut;
+        const { allow_rotation, edge_type, ...requestCut } = cut;
+        requestCut.required_edge_bands = normalizeEdgeBands(cut.required_edge_bands);
         return requestCut;
     };
 
     const buildOptimizationRequest = () => ({
         project_name: projectName,
-        panels,
+        panels: panels.map(normalizePanelForRequest),
         cuts: cuts.map(normalizeCutForRequest),
         strategy,
         kerf: buildKerfSettings(),
@@ -86,6 +110,7 @@ function ProjectEditor({ project, onOptimize, onSave }) {
                 thickness_mm: 18,
                 quantity: 1,
                 grain_direction: 'any',
+                edge_bands: {},
                 price_per_panel: 0,
                 notes: '',
             },
@@ -113,7 +138,7 @@ function ProjectEditor({ project, onOptimize, onSave }) {
                 height_mm: 400,
                 quantity: 1,
                 grain_direction: 'any',
-                edge_type: 'none',
+                required_edge_bands: {},
                 tolerance_mm: 0,
                 notes: '',
             },
@@ -328,7 +353,11 @@ function ProjectEditor({ project, onOptimize, onSave }) {
                 <div className="space-y-4">
                     {cuts.map((cut, index) => (
                         <div key={cut.id} className="bg-white rounded-lg shadow-md p-4">
-                            <CutForm cut={cut} onUpdate={(updated) => updateCut(index, updated)} />
+                            <CutForm
+                                cut={cut}
+                                edgeBandOptions={edgeBandOptions}
+                                onUpdate={(updated) => updateCut(index, updated)}
+                            />
                             <button
                                 onClick={() => removeCut(index)}
                                 className="mt-4 px-3 py-2 bg-red-100 text-red-600 rounded hover:bg-red-200 flex items-center gap-2"

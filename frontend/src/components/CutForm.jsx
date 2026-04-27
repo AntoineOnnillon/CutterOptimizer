@@ -1,12 +1,37 @@
 import React from 'react';
 
-function CutForm({ cut, onUpdate }) {
+function CutForm({ cut, onUpdate, edgeBandOptions = [] }) {
+    const edgeSides = [
+        { key: 'top', label: 'Haut' },
+        { key: 'right', label: 'Droite' },
+        { key: 'bottom', label: 'Bas' },
+        { key: 'left', label: 'Gauche' },
+    ];
+    const requiredEdgeBands = cut.required_edge_bands || {};
+    const getOptionsForSide = (side) => {
+        const currentValue = requiredEdgeBands[side];
+        if (currentValue && !edgeBandOptions.includes(currentValue)) {
+            return [...edgeBandOptions, currentValue];
+        }
+        return edgeBandOptions;
+    };
+
     const handleChange = (field, value) => {
         onUpdate({
             ...cut,
             [field]:
                 field === 'quantity' ? parseInt(value) :
                     parseFloat(value) || value,
+        });
+    };
+
+    const handleRequiredEdgeBandChange = (side, value) => {
+        onUpdate({
+            ...cut,
+            required_edge_bands: {
+                ...requiredEdgeBands,
+                [side]: value,
+            },
         });
     };
 
@@ -75,7 +100,7 @@ function CutForm({ cut, onUpdate }) {
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
                 <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                         Fil du bois
@@ -90,20 +115,33 @@ function CutForm({ cut, onUpdate }) {
                         <option value="any">Indifférent</option>
                     </select>
                 </div>
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Type de chant
-                    </label>
-                    <select
-                        value={cut.edge_type}
-                        onChange={(e) => handleChange('edge_type', e.target.value)}
-                        className="input-field"
-                    >
-                        <option value="none">Aucun</option>
-                        <option value="single">Un chant</option>
-                        <option value="double">Deux chants</option>
-                        <option value="full">Quatre chants</option>
-                    </select>
+            </div>
+
+            <div>
+                <h3 className="text-sm font-semibold text-gray-700 mb-2">Chants obligatoires</h3>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    {edgeSides.map((side) => (
+                        <div key={side.key}>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                                {side.label}
+                            </label>
+                            <select
+                                value={requiredEdgeBands[side.key] || ''}
+                                onChange={(e) => handleRequiredEdgeBandChange(side.key, e.target.value)}
+                                className="input-field"
+                                disabled={getOptionsForSide(side.key).length === 0}
+                            >
+                                <option value="">
+                                    {edgeBandOptions.length === 0 ? 'Aucun chant nommé' : 'Aucun'}
+                                </option>
+                                {getOptionsForSide(side.key).map((edgeBand) => (
+                                    <option key={`${side.key}-${edgeBand}`} value={edgeBand}>
+                                        {edgeBand}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    ))}
                 </div>
             </div>
 

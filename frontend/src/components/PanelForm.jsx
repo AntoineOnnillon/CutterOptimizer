@@ -1,10 +1,28 @@
 import React from 'react';
 
 function PanelForm({ panel, onUpdate }) {
+    const edgeSides = [
+        { key: 'top', label: 'Haut' },
+        { key: 'right', label: 'Droite' },
+        { key: 'bottom', label: 'Bas' },
+        { key: 'left', label: 'Gauche' },
+    ];
+    const edgeBands = panel.edge_bands || {};
+
     const handleChange = (field, value) => {
         onUpdate({
             ...panel,
             [field]: field === 'quantity' ? parseInt(value) : parseFloat(value) || value,
+        });
+    };
+
+    const handleEdgeBandChange = (side, value) => {
+        onUpdate({
+            ...panel,
+            edge_bands: {
+                ...edgeBands,
+                [side]: value,
+            },
         });
     };
 
@@ -98,6 +116,26 @@ function PanelForm({ panel, onUpdate }) {
                         step={0.01}
                         className="input-field"
                     />
+                </div>
+            </div>
+
+            <div>
+                <h3 className="text-sm font-semibold text-gray-700 mb-2">Chants existants du panneau</h3>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    {edgeSides.map((side) => (
+                        <div key={side.key}>
+                            <label className="block text-xs font-medium text-gray-600 mb-1">
+                                {side.label}
+                            </label>
+                            <input
+                                type="text"
+                                value={edgeBands[side.key] || ''}
+                                onChange={(e) => handleEdgeBandChange(side.key, e.target.value)}
+                                className="input-field"
+                                placeholder="Nom du chant"
+                            />
+                        </div>
+                    ))}
                 </div>
             </div>
 

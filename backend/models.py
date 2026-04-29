@@ -109,6 +109,15 @@ class CutStep(BaseModel):
     cut_position_mm: float
     pieces_count: int
     description: str
+    parent_step_number: Optional[int] = Field(
+        None,
+        description="Étape préalable qui crée le morceau utilisé par cette coupe",
+    )
+    level: int = Field(
+        0,
+        ge=0,
+        description="Niveau d'indentation dans l'arbre des dépendances",
+    )
 
 
 class OptimizationResult(BaseModel):

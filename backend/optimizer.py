@@ -66,6 +66,8 @@ class GuillotineRect:
     y: float
     width: float
     height: float
+    parent_step_number: Optional[int] = None
+    level: int = 0
 
 
 class CutterOptimizer:
@@ -579,35 +581,132 @@ class CutterOptimizer:
             )
         )
 
-        remainders = self._split_guillotine_rect(rect, width, height, split_mode, x, y)
-        next_free_rects.extend(remainders)
-        self._update_layout_stats(next_layouts[layout_index])
-        next_sequence.extend(
-            self._guillotine_cut_steps_for_choice(
-                rect,
-                width,
-                height,
-                split_mode,
-                layout_index + 1,
-                relative_to_piece=True,
-                x=x,
-                y=y,
-            )
+        sequence_start_number = len(next_sequence) + 1
+        plan_start_number = len(next_plan) + 1
+        sequence_steps = self._guillotine_cut_steps_for_choice(
+            rect,
+            width,
+            height,
+            split_mode,
+            layout_index + 1,
+            relative_to_piece=True,
+            x=x,
+            y=y,
         )
-        next_plan.extend(
-            self._guillotine_cut_steps_for_choice(
-                rect,
-                width,
-                height,
-                split_mode,
-                layout_index + 1,
-                relative_to_piece=False,
-                x=x,
-                y=y,
-            )
+        plan_steps = self._guillotine_cut_steps_for_choice(
+            rect,
+            width,
+            height,
+            split_mode,
+            layout_index + 1,
+            relative_to_piece=False,
+            x=x,
+            y=y,
+        )
+        self._assign_cut_step_dependencies(
+            sequence_steps,
+            rect.parent_step_number,
+            rect.level,
+            sequence_start_number,
+        )
+        self._assign_cut_step_dependencies(
+            plan_steps,
+            rect.parent_step_number,
+            rect.level,
+            plan_start_number,
         )
 
+        axis_dependencies = self._guillotine_axis_dependencies(
+            rect,
+            width,
+            height,
+            split_mode,
+            sequence_start_number,
+            x,
+            y,
+        )
+        vertical_parent, vertical_level = axis_dependencies["vertical"]
+        horizontal_parent, horizontal_level = axis_dependencies["horizontal"]
+
+        remainders = self._split_guillotine_rect(
+            rect,
+            width,
+            height,
+            split_mode,
+            x,
+            y,
+            vertical_parent_step_number=vertical_parent,
+            vertical_child_level=vertical_level,
+            horizontal_parent_step_number=horizontal_parent,
+            horizontal_child_level=horizontal_level,
+        )
+        next_free_rects.extend(remainders)
+        self._update_layout_stats(next_layouts[layout_index])
+        next_sequence.extend(sequence_steps)
+        next_plan.extend(plan_steps)
+
         return next_layouts, next_free_rects, next_stock, next_sequence, next_plan
+
+    def _assign_cut_step_dependencies(
+        self,
+        steps: List[CutStep],
+        parent_step_number: Optional[int],
+        level: int,
+        start_number: int,
+    ) -> None:
+        previous_step_number = parent_step_number
+        for offset, step in enumerate(steps):
+            step.step_number = start_number + offset
+            step.parent_step_number = previous_step_number
+            step.level = level + offset
+            previous_step_number = step.step_number
+
+    def _guillotine_axis_dependencies(
+        self,
+        rect: GuillotineRect,
+        width: float,
+        height: float,
+        split_mode: str,
+        start_number: int,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+    ):
+        x = rect.x if x is None else x
+        y = rect.y if y is None else y
+        left_gap, right_gap, top_gap, bottom_gap = self._guillotine_gaps(rect, x, y, width, height)
+        has_vertical = (
+            left_gap - self.kerf > self.EPSILON
+            or right_gap - self.kerf > self.EPSILON
+        )
+        has_horizontal = (
+            top_gap - self.kerf > self.EPSILON
+            or bottom_gap - self.kerf > self.EPSILON
+        )
+        dependencies = {
+            "vertical": (None, 0),
+            "horizontal": (None, 0),
+        }
+        current_number = start_number
+        current_level = rect.level
+
+        def register(axis: str) -> None:
+            nonlocal current_number, current_level
+            dependencies[axis] = (current_number, current_level + 1)
+            current_number += 1
+            current_level += 1
+
+        if split_mode == "vertical_first":
+            if has_vertical:
+                register("vertical")
+            if has_horizontal:
+                register("horizontal")
+        else:
+            if has_horizontal:
+                register("horizontal")
+            if has_vertical:
+                register("vertical")
+
+        return dependencies
 
     def _split_guillotine_rect(
         self,
@@ -617,6 +716,10 @@ class CutterOptimizer:
         split_mode: str,
         x: Optional[float] = None,
         y: Optional[float] = None,
+        vertical_parent_step_number: Optional[int] = None,
+        vertical_child_level: int = 0,
+        horizontal_parent_step_number: Optional[int] = None,
+        horizontal_child_level: int = 0,
     ) -> List[GuillotineRect]:
         x = rect.x if x is None else x
         y = rect.y if y is None else y
@@ -627,7 +730,14 @@ class CutterOptimizer:
         bottom_height = bottom_gap - self.kerf
         remainders: List[GuillotineRect] = []
 
-        def add_remainder(rx: float, ry: float, rwidth: float, rheight: float) -> None:
+        def add_remainder(
+            rx: float,
+            ry: float,
+            rwidth: float,
+            rheight: float,
+            parent_step_number: Optional[int],
+            level: int,
+        ) -> None:
             if rwidth <= self.EPSILON or rheight <= self.EPSILON:
                 return
             remainders.append(
@@ -637,29 +747,87 @@ class CutterOptimizer:
                     y=ry,
                     width=rwidth,
                     height=rheight,
+                    parent_step_number=parent_step_number,
+                    level=level,
                 )
             )
 
         if split_mode == "vertical_first":
             if left_gap > self.EPSILON:
-                add_remainder(rect.x, rect.y, left_width, rect.height)
+                add_remainder(
+                    rect.x,
+                    rect.y,
+                    left_width,
+                    rect.height,
+                    vertical_parent_step_number,
+                    vertical_child_level,
+                )
             elif right_gap > self.EPSILON:
-                add_remainder(x + width + self.kerf, rect.y, right_width, rect.height)
+                add_remainder(
+                    x + width + self.kerf,
+                    rect.y,
+                    right_width,
+                    rect.height,
+                    vertical_parent_step_number,
+                    vertical_child_level,
+                )
 
             if top_gap > self.EPSILON:
-                add_remainder(x, rect.y, width, top_height)
+                add_remainder(
+                    x,
+                    rect.y,
+                    width,
+                    top_height,
+                    horizontal_parent_step_number,
+                    horizontal_child_level,
+                )
             elif bottom_gap > self.EPSILON:
-                add_remainder(x, y + height + self.kerf, width, bottom_height)
+                add_remainder(
+                    x,
+                    y + height + self.kerf,
+                    width,
+                    bottom_height,
+                    horizontal_parent_step_number,
+                    horizontal_child_level,
+                )
         else:
             if top_gap > self.EPSILON:
-                add_remainder(rect.x, rect.y, rect.width, top_height)
+                add_remainder(
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    top_height,
+                    horizontal_parent_step_number,
+                    horizontal_child_level,
+                )
             elif bottom_gap > self.EPSILON:
-                add_remainder(rect.x, y + height + self.kerf, rect.width, bottom_height)
+                add_remainder(
+                    rect.x,
+                    y + height + self.kerf,
+                    rect.width,
+                    bottom_height,
+                    horizontal_parent_step_number,
+                    horizontal_child_level,
+                )
 
             if left_gap > self.EPSILON:
-                add_remainder(rect.x, y, left_width, height)
+                add_remainder(
+                    rect.x,
+                    y,
+                    left_width,
+                    height,
+                    vertical_parent_step_number,
+                    vertical_child_level,
+                )
             elif right_gap > self.EPSILON:
-                add_remainder(x + width + self.kerf, y, right_width, height)
+                add_remainder(
+                    x + width + self.kerf,
+                    y,
+                    right_width,
+                    height,
+                    vertical_parent_step_number,
+                    vertical_child_level,
+                )
 
         return remainders
 
@@ -2177,8 +2345,12 @@ class CutterOptimizer:
             panel_primary = self._panel_primary_length(layout, direction)
             panel_cross = self._panel_cross_length(layout, direction)
             remaining_cross = panel_cross
+            panel_dependency_step = None
+            panel_level = 0
 
             for shelf in shelves:
+                shelf_parent_step = panel_dependency_step
+                shelf_level = panel_level
                 shelf_end = shelf.offset + shelf.size
                 if shelf_end < panel_cross - self.EPSILON:
                     cut_position = shelf.size if relative_to_piece else shelf_end
@@ -2198,12 +2370,20 @@ class CutterOptimizer:
                                 panel_primary,
                                 piece_cross,
                             ),
+                            parent_step_number=panel_dependency_step,
+                            level=panel_level,
                         )
                     )
+                    shelf_parent_step = step_number
+                    shelf_level = panel_level + 1
+                    panel_dependency_step = step_number
+                    panel_level += 1
                     step_number += 1
 
                 shelf_cuts = self._cuts_for_shelf(layout, shelf, direction)
                 remaining_primary = panel_primary
+                piece_dependency_step = shelf_parent_step
+                piece_level = shelf_level
                 for cut in sorted(
                     shelf_cuts,
                     key=lambda item: self._cut_primary_cross_pos(item, direction)[0],
@@ -2215,6 +2395,9 @@ class CutterOptimizer:
                         direction,
                     )
                     cut_end = primary_pos + primary_size
+                    piece_cut_step = None
+                    current_piece_parent = piece_dependency_step
+                    current_piece_level = piece_level
                     if cut_end < panel_primary - self.EPSILON:
                         cut_position = primary_size if relative_to_piece else cut_end
                         piece_primary = remaining_primary if relative_to_piece else panel_primary
@@ -2234,8 +2417,11 @@ class CutterOptimizer:
                                     shelf.size,
                                     cut,
                                 ),
+                                parent_step_number=current_piece_parent,
+                                level=current_piece_level,
                             )
                         )
+                        piece_cut_step = step_number
                         step_number += 1
 
                     _, cross_size = self._to_primary_cross(
@@ -2254,6 +2440,16 @@ class CutterOptimizer:
                                 else cut.x_mm + cut.width_mm
                             )
                         )
+                        trim_parent_step = (
+                            piece_cut_step
+                            if piece_cut_step is not None
+                            else current_piece_parent
+                        )
+                        trim_level = (
+                            current_piece_level + 1
+                            if piece_cut_step is not None
+                            else current_piece_level
+                        )
                         steps.append(
                             CutStep(
                                 step_number=step_number,
@@ -2269,10 +2465,15 @@ class CutterOptimizer:
                                     primary_size,
                                     shelf.size,
                                 ),
+                                parent_step_number=trim_parent_step,
+                                level=trim_level,
                             )
                         )
                         step_number += 1
 
+                    if piece_cut_step is not None:
+                        piece_dependency_step = piece_cut_step
+                        piece_level = current_piece_level + 1
                     remaining_primary = max(remaining_primary - primary_size - self.kerf, 0)
 
                 remaining_cross = max(remaining_cross - shelf.size - self.kerf, 0)

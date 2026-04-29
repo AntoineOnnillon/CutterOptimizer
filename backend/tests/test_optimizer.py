@@ -13,7 +13,7 @@ from models import (
     OptimizationStrategy, WoodGrainDirection, KerfSettings,
     PanelLayout, CutPosition, EdgeBandSet
 )
-from optimizer import CutterOptimizer, GuillotineRect
+from optimizer import CutterOptimizer, CutInstance, GuillotineRect
 from datetime import datetime
 
 
@@ -407,6 +407,87 @@ class TestOptimizer:
             round(offcut["width_mm"]) == 1000 and round(offcut["height_mm"]) == 97
             for offcut in result.layouts[0].offcuts
         )
+
+    def test_strip_sequence_tracks_cut_dependencies(self, simple_request):
+        """Les coupes en bandes exposent leur parent pour l'affichage en arbre."""
+        optimizer = CutterOptimizer(simple_request)
+        layout = PanelLayout(
+            panel_index=0,
+            panel_name="Panneau",
+            panel_width_mm=1000,
+            panel_height_mm=600,
+            strip_direction="horizontal",
+            cuts=[
+                CutPosition(
+                    cut_id="a",
+                    cut_name="A",
+                    x_mm=0,
+                    y_mm=0,
+                    width_mm=400,
+                    height_mm=490,
+                ),
+                CutPosition(
+                    cut_id="b",
+                    cut_name="B",
+                    x_mm=403,
+                    y_mm=0,
+                    width_mm=400,
+                    height_mm=500,
+                ),
+            ],
+        )
+
+        result = optimizer._build_result([layout])
+        sequence = result.cut_sequence
+
+        assert sequence[0].parent_step_number is None
+        assert sequence[0].level == 0
+        assert sequence[1].parent_step_number == sequence[0].step_number
+        assert sequence[1].level == sequence[0].level + 1
+        assert sequence[2].parent_step_number == sequence[1].step_number
+        assert sequence[2].level == sequence[1].level + 1
+
+    def test_guillotine_sequence_tracks_cut_dependencies(self, simple_request):
+        """Les etapes guillotine conservent la dependance du morceau courant."""
+        optimizer = CutterOptimizer(simple_request)
+        instance = CutInstance(
+            cut=simple_request.cuts[0],
+            index=0,
+            cut_id="cut_1",
+        )
+        choice = (
+            "new_panel",
+            None,
+            0,
+            None,
+            0,
+            0,
+            instance.cut.width_mm,
+            instance.cut.height_mm,
+            False,
+            "vertical_first",
+            (0, 0, 0, 0),
+        )
+
+        _, free_rects, _, sequence, plan = optimizer._apply_guillotine_choice(
+            [],
+            [],
+            optimizer._expand_panel_stock(),
+            [],
+            [],
+            instance,
+            choice,
+        )
+
+        assert sequence[0].parent_step_number is None
+        assert sequence[0].level == 0
+        assert sequence[1].parent_step_number == sequence[0].step_number
+        assert sequence[1].level == sequence[0].level + 1
+        assert plan[1].parent_step_number == plan[0].step_number
+        assert {rect.parent_step_number for rect in free_rects} == {
+            sequence[0].step_number,
+            sequence[1].step_number,
+        }
 
     def test_guillotine_sequence_uses_piece_relative_positions(self, simple_request):
         """La sequence operateur doit mesurer depuis le morceau courant."""

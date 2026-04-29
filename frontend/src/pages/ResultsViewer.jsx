@@ -3,6 +3,96 @@ import { ArrowLeft, Download } from 'lucide-react';
 import PanelVisualizer from '../components/PanelVisualizer';
 import CutsList from '../components/CutsList';
 
+const MAX_VISIBLE_STEP_LEVEL = 6;
+
+const getStepLevel = (step) => {
+    const level = Number(step.level);
+    if (!Number.isFinite(level) || level <= 0) {
+        return 0;
+    }
+    return Math.min(level, MAX_VISIBLE_STEP_LEVEL);
+};
+
+const hasParentStep = (step) => (
+    step.parent_step_number !== undefined && step.parent_step_number !== null
+);
+
+function CutStepsTree({ steps, itemKeyPrefix, printMode = false }) {
+    const hasDependencyData = steps.some((step) => (
+        step.level !== undefined || step.parent_step_number !== undefined
+    ));
+
+    return (
+        <ol className={printMode ? 'cut-step-tree print-step-tree' : 'space-y-2 text-sm text-gray-700'}>
+            {steps.map((step) => {
+                const level = getStepLevel(step);
+                const parent = step.parent_step_number;
+                const dependencyText = hasParentStep(step)
+                    ? `Dépend de l'étape ${parent}`
+                    : hasDependencyData
+                        ? 'Départ panneau'
+                        : 'Dépendance non disponible';
+                const marginLeft = printMode ? `${level * 6}mm` : `${level * 1.25}rem`;
+
+                if (printMode) {
+                    return (
+                        <li
+                            key={`${itemKeyPrefix}-${step.step_number}`}
+                            style={{ marginLeft }}
+                        >
+                            <span>
+                                {step.step_number}. {step.description}
+                            </span>
+                            {hasParentStep(step) && (
+                                <span className="cut-step-dependency">
+                                    {' '}(dépend de {parent})
+                                </span>
+                            )}
+                        </li>
+                    );
+                }
+
+                return (
+                    <li
+                        key={`${itemKeyPrefix}-${step.step_number}`}
+                        className="relative"
+                        style={{ marginLeft }}
+                    >
+                        <div
+                            className={`flex items-start gap-3 rounded-md border px-3 py-2 ${
+                                level > 0
+                                    ? 'border-blue-100 bg-blue-50'
+                                    : 'border-gray-200 bg-gray-50'
+                            }`}
+                        >
+                            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white">
+                                {step.step_number}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                                <p className="text-gray-800">{step.description}</p>
+                                <p className="mt-1 text-xs text-gray-500">{dependencyText}</p>
+                            </div>
+                        </div>
+                    </li>
+                );
+            })}
+        </ol>
+    );
+}
+
+function CutStepsSection({ title, steps, itemKeyPrefix }) {
+    if (!steps || steps.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className="mt-6 bg-white rounded-lg shadow-md p-4">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">{title}</h2>
+            <CutStepsTree steps={steps} itemKeyPrefix={itemKeyPrefix} />
+        </div>
+    );
+}
+
 function ResultsViewer({ results, onBackToEditor }) {
     const [selectedSolution, setSelectedSolution] = useState(0);
     const [selectedPanelLayout, setSelectedPanelLayout] = useState(0);
@@ -193,37 +283,17 @@ function ResultsViewer({ results, onBackToEditor }) {
                 <CutsList layout={currentLayout} />
             </div>
 
-            {cutPlan.length > 0 && (
-                <div className="mt-6 bg-white rounded-lg shadow-md p-4">
-                    <h2 className="text-xl font-bold text-gray-800 mb-4">Plan de coupe</h2>
-                    <ol className="space-y-2 text-sm text-gray-700">
-                        {cutPlan.map((step) => (
-                            <li key={`plan-${step.step_number}`} className="flex gap-3">
-                                <span className="font-semibold text-gray-900">
-                                    {step.step_number}.
-                                </span>
-                                <span>{step.description}</span>
-                            </li>
-                        ))}
-                    </ol>
-                </div>
-            )}
+            <CutStepsSection
+                title="Plan de coupe"
+                steps={cutPlan}
+                itemKeyPrefix="plan"
+            />
 
-            {cutSequence.length > 0 && (
-                <div className="mt-6 bg-white rounded-lg shadow-md p-4">
-                    <h2 className="text-xl font-bold text-gray-800 mb-4">Séquence de coupe</h2>
-                    <ol className="space-y-2 text-sm text-gray-700">
-                        {cutSequence.map((step) => (
-                            <li key={`sequence-${step.step_number}`} className="flex gap-3">
-                                <span className="font-semibold text-gray-900">
-                                    {step.step_number}.
-                                </span>
-                                <span>{step.description}</span>
-                            </li>
-                        ))}
-                    </ol>
-                </div>
-            )}
+            <CutStepsSection
+                title="Séquence de coupe"
+                steps={cutSequence}
+                itemKeyPrefix="sequence"
+            />
 
             <section className="print-only">
                 <header className="print-header">
@@ -269,26 +339,22 @@ function ResultsViewer({ results, onBackToEditor }) {
                             {panelPlan.length > 0 && (
                                 <div className="print-section">
                                     <h3>Plan de coupe</h3>
-                                    <ol>
-                                        {panelPlan.map((step) => (
-                                            <li key={`print-plan-${panelIndex}-${step.step_number}`}>
-                                                {step.step_number}. {step.description}
-                                            </li>
-                                        ))}
-                                    </ol>
+                                    <CutStepsTree
+                                        steps={panelPlan}
+                                        itemKeyPrefix={`print-plan-${panelIndex}`}
+                                        printMode
+                                    />
                                 </div>
                             )}
 
                             {panelSequence.length > 0 && (
                                 <div className="print-section">
                                     <h3>Séquence de coupe</h3>
-                                    <ol>
-                                        {panelSequence.map((step) => (
-                                            <li key={`print-step-${panelIndex}-${step.step_number}`}>
-                                                {step.step_number}. {step.description}
-                                            </li>
-                                        ))}
-                                    </ol>
+                                    <CutStepsTree
+                                        steps={panelSequence}
+                                        itemKeyPrefix={`print-step-${panelIndex}`}
+                                        printMode
+                                    />
                                 </div>
                             )}
                         </article>

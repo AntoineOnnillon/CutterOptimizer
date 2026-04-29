@@ -155,8 +155,23 @@
         font-size: 9pt;
     }
 
+    .print-section .print-step-tree {
+        list-style: none;
+        padding-left: 0;
+    }
+
     .print-section li {
         margin-bottom: 2mm;
+    }
+
+    .print-step-tree li {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .cut-step-dependency {
+        color: #4b5563;
+        font-size: 8pt;
     }
 
     .print-only svg {
